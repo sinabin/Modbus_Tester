@@ -161,7 +161,8 @@
                     <DataGrid Grid.Row="1" ItemsSource="{Binding ViewModel.Signals}" SelectedItem="{Binding ViewModel.SelectedSignal}"
                               AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                               AlternatingRowBackground="LightGray" GridLinesVisibility="Horizontal"
-                              HeadersVisibility="Column" SelectionMode="Single">
+                              HeadersVisibility="Column" SelectionMode="Single"
+                              CellEditEnding="DataGrid_CellEditEnding">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Signal Name" Binding="{Binding SignalName}" Width="150" />
                             <DataGridTextColumn Header="Address" Binding="{Binding Address}" Width="80" />

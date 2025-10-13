@@ -1,9 +1,11 @@
 ﻿using System.IO;
 using System.Reflection;
 using System.Windows.Threading;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using ModbusTester.Data;
 using ModbusTester.Services;
 using ModbusTester.ViewModels.Pages;
 using ModbusTester.ViewModels.Windows;
@@ -41,6 +43,21 @@ namespace ModbusTester
 
                 // Service containing navigation, same as INavigationWindow... but without window
                 services.AddSingleton<INavigationService, NavigationService>();
+
+                // Database context - SQLite
+                var appDataPath = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "ModbusTester"
+                );
+                Directory.CreateDirectory(appDataPath);
+                var dbPath = Path.Combine(appDataPath, "modbus_signals.db");
+
+                services.AddDbContext<ModbusDbContext>(options =>
+                    options.UseSqlite($"Data Source={dbPath}"),
+                    ServiceLifetime.Singleton);
+
+                // Database services
+                services.AddSingleton<ISignalConfigService, SignalConfigService>();
 
                 // Modbus services
                 services.AddSingleton<IModbusService, ModbusService>();

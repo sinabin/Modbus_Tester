@@ -7,6 +7,8 @@ namespace ModbusTester.ViewModels.Pages;
 public partial class DashboardViewModel : ObservableObject
 {
     private readonly IModbusService _modbusService;
+    private readonly ISignalConfigService _signalConfigService;
+    private readonly Dictionary<int, int> _addressToIdMap = new(); // Maps signal address to database ID
 
     [ObservableProperty]
     private ModbusConnection connection = new();
@@ -29,17 +31,53 @@ public partial class DashboardViewModel : ObservableObject
     [ObservableProperty]
     private string errorMessage = string.Empty;
 
-    public DashboardViewModel(IModbusService modbusService)
+    public DashboardViewModel(IModbusService modbusService, ISignalConfigService signalConfigService)
     {
         _modbusService = modbusService;
+        _signalConfigService = signalConfigService;
 
         // Subscribe to service events
         _modbusService.SignalUpdated += OnSignalUpdated;
         _modbusService.ConnectionStatusChanged += OnConnectionStatusChanged;
         _modbusService.ErrorOccurred += OnErrorOccurred;
 
-        // Initialize with sample data for testing
-        InitializeSampleData();
+        // Initialize database and load signals
+        _ = InitializeAsync();
+    }
+
+    private async Task InitializeAsync()
+    {
+        try
+        {
+            // Initialize database
+            await _signalConfigService.InitializeDatabaseAsync();
+
+            // Load signals from database
+            var savedSignals = await _signalConfigService.LoadSignalsAsync();
+
+            if (savedSignals.Any())
+            {
+                // Load signals from database
+                foreach (var signal in savedSignals)
+                {
+                    Signals.Add(signal);
+                    var id = ((SignalConfigService)_signalConfigService).GetIdByAddress(signal.Address);
+                    if (id.HasValue)
+                    {
+                        _addressToIdMap[signal.Address] = id.Value;
+                    }
+                }
+            }
+            else
+            {
+                // If no signals in database, add sample data and save them
+                await InitializeSampleDataAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Failed to initialize: {ex.Message}";
+        }
     }
 
     [RelayCommand]
@@ -137,38 +175,100 @@ public partial class DashboardViewModel : ObservableObject
 
 
     [RelayCommand]
-    private void AddSignal()
+    private async Task AddSignalAsync()
     {
-        var newSignal = new ModbusSignal($"Signal_{Signals.Count + 1}", Signals.Count);
-        Signals.Add(newSignal);
-
-        if (IsConnected)
+        try
         {
-            _modbusService.AddSignal(newSignal);
+            var newSignal = new ModbusSignal($"Signal_{Signals.Count + 1}", Signals.Count);
+
+            // Save to database
+            var id = await _signalConfigService.SaveSignalAsync(newSignal);
+            _addressToIdMap[newSignal.Address] = id;
+
+            // Add to collection
+            Signals.Add(newSignal);
+
+            if (IsConnected)
+            {
+                _modbusService.AddSignal(newSignal);
+            }
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Failed to add signal: {ex.Message}";
+            MessageBox.Show($"Failed to add signal: {ex.Message}", "Error",
+                MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
     [RelayCommand]
-    private void RemoveSignal()
+    private async Task RemoveSignalAsync()
     {
         if (SelectedSignal != null)
         {
-            if (IsConnected)
+            try
             {
-                _modbusService.RemoveSignal(SelectedSignal);
-            }
+                // Remove from Modbus service if connected
+                if (IsConnected)
+                {
+                    _modbusService.RemoveSignal(SelectedSignal);
+                }
 
-            Signals.Remove(SelectedSignal);
-            SelectedSignal = null;
+                // Remove from database
+                if (_addressToIdMap.TryGetValue(SelectedSignal.Address, out var id))
+                {
+                    await _signalConfigService.DeleteSignalAsync(id);
+                    _addressToIdMap.Remove(SelectedSignal.Address);
+                }
+
+                // Remove from collection
+                Signals.Remove(SelectedSignal);
+                SelectedSignal = null;
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Failed to remove signal: {ex.Message}";
+                MessageBox.Show($"Failed to remove signal: {ex.Message}", "Error",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
     }
 
     [RelayCommand]
-    private void UpdateSignal()
+    private async Task UpdateSignalAsync()
     {
-        if (SelectedSignal != null && IsConnected)
+        if (SelectedSignal != null)
         {
-            _modbusService.UpdateSignal(SelectedSignal);
+            await SaveSignalChangesAsync(SelectedSignal);
+        }
+    }
+
+    /// <summary>
+    /// Save changes to a specific signal to the database
+    /// </summary>
+    public async Task SaveSignalChangesAsync(ModbusSignal signal)
+    {
+        if (signal == null) return;
+
+        try
+        {
+            // Update in database
+            if (_addressToIdMap.TryGetValue(signal.Address, out var id))
+            {
+                await _signalConfigService.UpdateSignalAsync(id, signal);
+            }
+
+            // Update in Modbus service if connected
+            if (IsConnected)
+            {
+                _modbusService.UpdateSignal(signal);
+            }
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Failed to save signal changes: {ex.Message}";
+            MessageBox.Show($"Failed to save signal changes: {ex.Message}", "Error",
+                MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -198,27 +298,42 @@ public partial class DashboardViewModel : ObservableObject
         });
     }
 
-    private void InitializeSampleData()
+    private async Task InitializeSampleDataAsync()
     {
-        // Add some sample signals for testing
-        Signals.Add(new ModbusSignal("Temperature", 100, ModbusDataType.HoldingRegister)
+        try
         {
-            Scale = 0.1,
-            Unit = "°C",
-            Description = "Temperature sensor reading"
-        });
+            // Add some sample signals for testing
+            var sampleSignals = new[]
+            {
+                new ModbusSignal("Temperature", 100, ModbusDataType.HoldingRegister)
+                {
+                    Scale = 0.1,
+                    Unit = "°C",
+                    Description = "Temperature sensor reading"
+                },
+                new ModbusSignal("Pressure", 101, ModbusDataType.HoldingRegister)
+                {
+                    Scale = 0.01,
+                    Unit = "bar",
+                    Description = "Pressure sensor reading"
+                },
+                new ModbusSignal("Status", 200, ModbusDataType.Coil)
+                {
+                    Description = "System status"
+                }
+            };
 
-        Signals.Add(new ModbusSignal("Pressure", 101, ModbusDataType.HoldingRegister)
+            foreach (var signal in sampleSignals)
+            {
+                var id = await _signalConfigService.SaveSignalAsync(signal);
+                _addressToIdMap[signal.Address] = id;
+                Signals.Add(signal);
+            }
+        }
+        catch (Exception ex)
         {
-            Scale = 0.01,
-            Unit = "bar",
-            Description = "Pressure sensor reading"
-        });
-
-        Signals.Add(new ModbusSignal("Status", 200, ModbusDataType.Coil)
-        {
-            Description = "System status"
-        });
+            ErrorMessage = $"Failed to initialize sample data: {ex.Message}";
+        }
     }
 
 }
